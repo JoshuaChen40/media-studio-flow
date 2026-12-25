@@ -1,0 +1,6 @@
+# 影音自動化工作區跨平台套件清單（Windows 10/11 & macOS 通用）
+numpy>=1.26.0,<3.0.0
+opencv-python-headless>=4.9.0
+Pillow>=10.3.0
+faster-whisper>=1.0.3
+opencc-python-reimplemented>=0.1.7

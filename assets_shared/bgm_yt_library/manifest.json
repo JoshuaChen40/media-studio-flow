@@ -1,0 +1,4 @@
+{
+  "policy": "僅收錄 YouTube Audio Library 或明確標示 CC0 / CC BY 之合法授權音樂；若 attribution_required 為 true，輸出成片時必須自動將 attribution_text 寫入 youtube_pack 說明欄。",
+  "tracks": []
+}

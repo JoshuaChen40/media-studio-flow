@@ -1,0 +1,60 @@
+{
+  "description": "跨平台照片風格調色預設庫（Win10 & macOS 通用）。可自由新增喜愛的攝影師風格。",
+  "default_style": "raylivez_moody",
+  "styles": {
+    "raylivez_moody": {
+      "label": "Raylivez 暗調電影城市風（標準版）",
+      "reference": "https://www.instagram.com/raylivez",
+      "summary": "深冷藍暗部 × 溫潤暖金高光 × 底片霧面 S 曲線 × 低飽和去雜色（保護膚色與暖燈）× 建築微對比與輕暗角",
+      "exposure_ev": -0.18,
+      "black_lift": 0.032,
+      "shadow_pull": -0.055,
+      "midtone_shift": -0.02,
+      "highlight_roll": 0.965,
+      "shadow_tint_bgr": [0.105, 0.032, -0.058],
+      "highlight_tint_bgr": [-0.048, 0.018, 0.058],
+      "blue_teal_shift": -6.0,
+      "saturation_scale": 0.78,
+      "warm_protect": 0.65,
+      "clarity": 0.28,
+      "vignette": 0.24,
+      "grain": 0.014
+    },
+    "raylivez_daylight": {
+      "label": "Raylivez 日常輕暗調版（適合白天戶外）",
+      "reference": "https://www.instagram.com/raylivez",
+      "summary": "保留白天通透度，輕度套用冷藍暗部與暖金高光、適度去雜色，日常旅遊／人像皆自然耐看",
+      "exposure_ev": -0.06,
+      "black_lift": 0.022,
+      "shadow_pull": -0.03,
+      "midtone_shift": 0.0,
+      "highlight_roll": 0.985,
+      "shadow_tint_bgr": [0.072, 0.024, -0.038],
+      "highlight_tint_bgr": [-0.034, 0.012, 0.042],
+      "blue_teal_shift": -4.0,
+      "saturation_scale": 0.85,
+      "warm_protect": 0.75,
+      "clarity": 0.20,
+      "vignette": 0.14,
+      "grain": 0.008
+    },
+    "raylivez_night": {
+      "label": "Raylivez 濃郁雨夜電影版（適合夜景／陰雨街拍）",
+      "reference": "https://www.instagram.com/raylivez",
+      "summary": "更深沉的紐約冷藍陰影與高反差暖金街燈高光，強烈電影劇照氛圍",
+      "exposure_ev": -0.26,
+      "black_lift": 0.042,
+      "shadow_pull": -0.075,
+      "midtone_shift": -0.03,
+      "highlight_roll": 0.955,
+      "shadow_tint_bgr": [0.135, 0.042, -0.072],
+      "highlight_tint_bgr": [-0.062, 0.024, 0.074],
+      "blue_teal_shift": -8.0,
+      "saturation_scale": 0.72,
+      "warm_protect": 0.60,
+      "clarity": 0.34,
+      "vignette": 0.32,
+      "grain": 0.018
+    }
+  }
+}

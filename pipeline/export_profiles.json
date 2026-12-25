@@ -1,0 +1,90 @@
+{
+  "default_profile": "yt_16x9_1080p",
+  "hardware_encoder_priority": {
+    "Darwin": [
+      "h264_videotoolbox",
+      "libx264"
+    ],
+    "Windows": [
+      "h264_nvenc",
+      "h264_qsv",
+      "h264_amf",
+      "libx264"
+    ],
+    "Linux": [
+      "h264_nvenc",
+      "h264_vaapi",
+      "libx264"
+    ]
+  },
+  "profiles": {
+    "yt_16x9_1080p": {
+      "label": "YouTube 橫式 1080p 成片",
+      "container": "mp4",
+      "width": 1920,
+      "height": 1080,
+      "fps": 30,
+      "audio_lufs": -14,
+      "audio_bitrate": "192k",
+      "faststart": true,
+      "subtitles": "both_srt_and_optional_burn",
+      "output_subdir": "yt_16x9"
+    },
+    "yt_16x9_4k": {
+      "label": "YouTube 橫式 4K 高畫質成片",
+      "container": "mp4",
+      "width": 3840,
+      "height": 2160,
+      "fps": 30,
+      "audio_lufs": -14,
+      "audio_bitrate": "320k",
+      "faststart": true,
+      "subtitles": "srt",
+      "output_subdir": "yt_16x9"
+    },
+    "shorts_9x16": {
+      "label": "YouTube Shorts / Reels / TikTok 直式短影音",
+      "container": "mp4",
+      "width": 1080,
+      "height": 1920,
+      "fps": 30,
+      "audio_lufs": -14,
+      "audio_bitrate": "192k",
+      "faststart": true,
+      "subtitles": "burn_in",
+      "output_subdir": "shorts_9x16"
+    },
+    "edit_fcp7_xml": {
+      "label": "Premiere / DaVinci 無損時間軸 XML + .srt",
+      "container": "xml",
+      "subtitles": "srt",
+      "output_subdir": "edit_xml_prores"
+    },
+    "edit_prores": {
+      "label": "後製精修 ProRes 422 MOV",
+      "container": "mov",
+      "codec": "prores_ks",
+      "profile": 2,
+      "output_subdir": "edit_xml_prores"
+    },
+    "preview_720p": {
+      "label": "快速檢視／LINE 傳檔輕量預覽版",
+      "container": "mp4",
+      "width": 1280,
+      "height": 720,
+      "fps": 30,
+      "audio_lufs": -16,
+      "audio_bitrate": "128k",
+      "faststart": true,
+      "subtitles": "optional_burn",
+      "output_subdir": "preview_light"
+    },
+    "audio_mp3": {
+      "label": "純音訊／Podcast 版本",
+      "container": "mp3",
+      "audio_lufs": -16,
+      "audio_bitrate": "192k",
+      "output_subdir": "preview_light"
+    }
+  }
+}

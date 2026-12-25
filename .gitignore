@@ -1,0 +1,46 @@
+# 本機虛擬環境（Win10 與 macOS 各自執行 setup 建立，不可跨機共用）
+.venv/
+venv/
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+
+# 個人專案資料夾（保護隱私與避免上傳大型毛片／照片／成片；僅保留資料夾結構 .gitkeep）
+projects/*
+!projects/.gitkeep
+
+# 個人頻道數據報表（避免外洩 YouTube Studio 流量 CSV）
+analytics/*.csv
+analytics/*.xlsx
+analytics/*.json
+!analytics/.gitkeep
+
+# 大型影音與暫存檔（避免 repo 膨脹）
+*.mp4
+*.mov
+*.mkv
+*.avi
+*.mts
+*.m2ts
+*.mxf
+*.wav
+*.zip
+*.tar.gz
+
+# 機密設定檔（避免金鑰外洩）
+.env
+.env.*
+*.key
+*.pem
+credentials.json
+token.json
+
+# 作業系統與編輯器垃圾檔
+.DS_Store
+._*
+Thumbs.db
+desktop.ini
+*.log
+.vscode/
+.idea/

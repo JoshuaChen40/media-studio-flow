@@ -1,0 +1,15 @@
+* text=auto
+
+# macOS / Linux shell 腳本強制使用 LF 換行，避免從 Windows 分享到 Mac 執行報錯
+*.sh text eol=lf
+
+# Windows 腳本維持 CRLF
+*.cmd text eol=crlf
+*.bat text eol=crlf
+*.ps1 text eol=crlf
+
+# Python / JSON / Markdown 統一使用 LF
+*.py text eol=lf
+*.json text eol=lf
+*.md text eol=lf
+*.txt text eol=lf
