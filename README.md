@@ -1,4 +1,4 @@
-# Antigravity 跨平台影音自動化工作區（Windows 10 & macOS）
+# media-studio-flow — 跨平台影音與照片自動化工作室（Windows 10 & macOS）
 
 一套免寫程式、支援 **Windows 10/11** 與 **macOS** 夥伴共用的照片與影片自動化後製工作區：
 
