@@ -3,7 +3,8 @@
 
 核心功能：
   1. EXIF 方向自動拉正（手機／相機直拍橫拍不倒轉）
-  2. 照片歪斜自動偵測與拉正（±1.2° ~ ±15° 地平線／建築線加權投票）＋ 最大內接矩形無黑邊裁切
+  2. 照片歪斜自動偵測與安全拉正（±1.2° ~ ±6.5° 地平線／建築線加權投票）＋ 最大內接矩形無黑邊裁切
+     ※ 內建防呆保護：若自動旋轉會裁掉超過 20% 面積、或使長寬比變形超過 8%（例如斜向透視門框），自動跳過防歪圖；支援 --no-straighten
   3. 過黃／過藍色偏自動校正（CIE LAB 空間＋中調權重平滑白平衡，保留自然氛圍不死灰）
   4. 曝光拉回、局部對比（輕度 CLAHE）、自然鮮豔度與銳化潤飾，把問題照變成可直接用的好照片
   5. 嚴守「01_raw/ 唯讀保護」，所有修復結果輸出至 02_qc/fixed/（或指定路徑），並產出 BEFORE | AFTER 對比縮圖
@@ -12,9 +13,9 @@
   # 批次檢查並後製整個專案內所有需要修正的照片
   python pipeline/photo_enhance.py --project 20261223_my_video
 
-  # 單張照片後製（支援手動指定旋轉角度或白平衡強度）
+  # 單張照片後製（支援手動指定旋轉角度、關閉自動旋轉或調整白平衡強度）
   python pipeline/photo_enhance.py --input "photo.jpg" --out "photo_fixed.jpg"
-  python pipeline/photo_enhance.py --input "photo.jpg" --out "photo_fixed.jpg" --angle -3.5 --wb-strength 0.85
+  python pipeline/photo_enhance.py --input "photo.jpg" --out "photo_fixed.jpg" --no-straighten --wb-strength 0.85
 """
 import argparse
 import json
@@ -30,6 +31,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from new_project import WORKSPACE_ROOT, create_project  # noqa: E402
 
 PHOTO_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".tif", ".tiff"}
+
+# 自動拉正防呆上限：超過 6.5° 多半是刻意斜角／建築透視線，避免誤裁成極端狹長比例
+AUTO_STRAIGHTEN_MAX_DEG = 6.5
+AUTO_STRAIGHTEN_MIN_AREA_RATIO = 0.80
+AUTO_STRAIGHTEN_MAX_ASPECT_DRIFT = 0.08
 
 
 def load_photo_exif_upright(path: Path) -> tuple[np.ndarray | None, bool]:
@@ -48,11 +54,19 @@ def load_photo_exif_upright(path: Path) -> tuple[np.ndarray | None, bool]:
         return arr, False
 
 
-def save_photo(bgr: np.ndarray, dst: Path, quality: int = 93) -> bool:
+def save_photo(bgr: np.ndarray, dst: Path, quality: int = 93, subsampling_444: bool = False) -> bool:
+    """儲存照片；當 subsampling_444=True 且為 JPEG 時，以 Pillow 4:4:4 輸出避免色彩色塊。"""
     dst.parent.mkdir(parents=True, exist_ok=True)
     ext = dst.suffix.lower()
     if ext not in {".jpg", ".jpeg", ".png", ".webp", ".bmp"}:
         ext = ".jpg"
+    if subsampling_444 and ext in {".jpg", ".jpeg"}:
+        try:
+            rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+            Image.fromarray(rgb).save(dst, format="JPEG", quality=quality, subsampling=0, optimize=True)
+            return True
+        except Exception:
+            pass
     params = []
     if ext in {".jpg", ".jpeg"}:
         params = [int(cv2.IMWRITE_JPEG_QUALITY), quality]
@@ -102,7 +116,6 @@ def detect_tilt_angle(bgr: np.ndarray, max_angle: float = 15.0) -> tuple[float, 
         if length < min_len:
             continue
         ang = math.degrees(math.atan2(dy, dx))
-        # 正規化到 [-90, 90]
         if ang > 90.0:
             ang -= 180.0
         elif ang < -90.0:
@@ -126,7 +139,6 @@ def detect_tilt_angle(bgr: np.ndarray, max_angle: float = 15.0) -> tuple[float, 
     w_arr = np.array(weights, dtype=np.float64)
     len_arr = np.array(lengths, dtype=np.float64)
 
-    # 加權中位數
     order = np.argsort(ang_arr)
     ang_s = ang_arr[order]
     w_s = w_arr[order]
@@ -134,7 +146,6 @@ def detect_tilt_angle(bgr: np.ndarray, max_angle: float = 15.0) -> tuple[float, 
     med_idx = int(np.searchsorted(cum, 0.5 * cum[-1]))
     w_median = float(ang_s[min(med_idx, len(ang_s) - 1)])
 
-    # 共識群組檢查（±2.5° 內）
     inlier_mask = np.abs(ang_arr - w_median) <= 2.5
     inlier_weight = float(np.sum(w_arr[inlier_mask]))
     total_weight = float(np.sum(w_arr))
@@ -165,6 +176,36 @@ def largest_rotated_rect(w: int, h: int, angle_rad: float) -> tuple[int, int]:
         wr = (w * cos_a - h * sin_a) / cos_2a
         hr = (h * cos_a - w * sin_a) / cos_2a
     return max(2, min(w, int(math.floor(wr)))), max(2, min(h, int(math.floor(hr))))
+
+
+def is_safe_auto_straighten(
+    w: int,
+    h: int,
+    tilt_deg: float,
+    max_auto_deg: float = AUTO_STRAIGHTEN_MAX_DEG,
+    min_area_ratio: float = AUTO_STRAIGHTEN_MIN_AREA_RATIO,
+    max_aspect_drift: float = AUTO_STRAIGHTEN_MAX_ASPECT_DRIFT,
+) -> tuple[bool, str]:
+    """
+    檢查自動拉正是否安全（防止斜向建築門框／屋頂透視線被誤轉成極端狹長畫面）。
+    回傳 (是否安全, 跳過原因說明)。
+    """
+    if abs(tilt_deg) < 1.2:
+        return False, "角度在正常範圍內"
+    if abs(tilt_deg) > max_auto_deg:
+        return False, f"偵測角度過大（{tilt_deg:+.1f}° > ±{max_auto_deg:.1f}°），疑似斜角透視構圖，自動略過"
+    if w <= 0 or h <= 0:
+        return False, "無效尺寸"
+    cw, ch = largest_rotated_rect(w, h, math.radians(abs(tilt_deg)))
+    area_ratio = (cw * ch) / float(w * h)
+    if area_ratio < min_area_ratio:
+        return False, f"拉正後保留面積僅 {area_ratio*100:.0f}%（< {min_area_ratio*100:.0f}%），自動略過"
+    orig_ar = w / float(h)
+    new_ar = cw / float(max(1, ch))
+    ar_drift = abs(new_ar - orig_ar) / max(1e-6, orig_ar)
+    if ar_drift > max_aspect_drift:
+        return False, f"拉正後長寬比偏移 {ar_drift*100:.1f}%（> {max_aspect_drift*100:.0f}%），自動略過"
+    return True, ""
 
 
 def straighten_photo(bgr: np.ndarray, tilt_deg: float) -> np.ndarray:
@@ -202,7 +243,6 @@ def analyze_color_cast(bgr: np.ndarray) -> dict:
     lab = cv2.cvtColor(small, cv2.COLOR_BGR2LAB).astype(np.float32)
     L, A, B = lab[:, :, 0], lab[:, :, 1], lab[:, :, 2]
 
-    # 只取中調有效像素（排除純黑陰影與死白高光）
     valid = (L >= 25.0) & (L <= 240.0)
     if int(np.sum(valid)) < 100:
         valid = np.ones_like(L, dtype=bool)
@@ -236,12 +276,10 @@ def fix_color_cast_lab(
     lab = cv2.cvtColor(bgr, cv2.COLOR_BGR2LAB).astype(np.float32)
     L, A, B = lab[:, :, 0], lab[:, :, 1], lab[:, :, 2]
 
-    # 平滑亮度權重：中調維持滿額度，僅在極端純白與純黑處平滑衰減
     w_l = np.sin(np.clip(L / 255.0, 0.0, 1.0) * math.pi)
     w_l = np.clip(np.power(np.clip(w_l, 0.0, 1.0), 0.45), 0.0, 1.0)
 
     if abs(b_shift) >= 4.0:
-        # 輕微色偏保留適度氛圍；重度過黃／過藍（|b| >= 18）提高校正力度至 ~92%
         eff_b = min(0.94, wb_strength + (0.14 if abs(b_shift) >= 18.0 else 0.04))
         B = B - (b_shift * eff_b) * w_l
     if abs(a_shift) >= 4.0:
@@ -261,12 +299,16 @@ def polish_photo(
     clahe_blend: float = 0.30,
 ) -> np.ndarray:
     """細緻後製潤飾：曝光拉回 + 溫和局部對比（CLAHE）+ 微自然鮮豔度 + 銳化。"""
-    out = bgr.astype(np.float32) / 255.0
-    if recover_highlights:
-        out = np.clip(np.power(np.clip(out - 0.04, 0.0, 1.0), 1.16) * 1.04, 0.0, 1.0)
-    if lift_shadows:
-        out = np.clip(np.power(np.clip(out + 0.035, 0.0, 1.0), 0.82) * 1.04, 0.0, 1.0)
-    u8 = (out * 255.0).astype(np.uint8)
+    if recover_highlights or lift_shadows:
+        grid = np.linspace(0.0, 1.0, 256, dtype=np.float32)
+        if recover_highlights:
+            grid = np.clip(np.power(np.clip(grid - 0.04, 0.0, 1.0), 1.16) * 1.04, 0.0, 1.0)
+        if lift_shadows:
+            grid = np.clip(np.power(np.clip(grid + 0.035, 0.0, 1.0), 0.82) * 1.04, 0.0, 1.0)
+        lut = (grid * 255.0).astype(np.uint8)
+        u8 = cv2.LUT(bgr, lut)
+    else:
+        u8 = bgr.copy()
 
     # 1. 溫和 CLAHE（只在 L 亮度層做，不破壞膚色與白平衡）
     if clahe_blend > 0:
@@ -277,12 +319,12 @@ def polish_photo(
         lab[:, :, 0] = cv2.addWeighted(L_orig, 1.0 - clahe_blend, L_eq, clahe_blend, 0)
         u8 = cv2.cvtColor(lab, cv2.COLOR_LAB2BGR)
 
-    # 2. 自然鮮豔度（只輕微提升低飽和區域，避免原本已鮮豔處爆色）
-    hsv = cv2.cvtColor(u8, cv2.COLOR_BGR2HSV).astype(np.float32)
-    S = hsv[:, :, 1] / 255.0
-    boost = 0.08 * (1.0 - S)
-    hsv[:, :, 1] = np.clip((S + S * boost) * 255.0, 0.0, 255.0)
-    u8 = cv2.cvtColor(hsv.astype(np.uint8), cv2.COLOR_HSV2BGR)
+    # 2. 自然鮮豔度（256 階 LUT 取代 24MP 浮點乘除，只輕微提升低飽和區域）
+    hsv = cv2.cvtColor(u8, cv2.COLOR_BGR2HSV)
+    s_grid = np.linspace(0.0, 1.0, 256, dtype=np.float32)
+    s_lut = np.clip((s_grid + s_grid * 0.08 * (1.0 - s_grid)) * 255.0, 0.0, 255.0).astype(np.uint8)
+    hsv[:, :, 1] = s_lut[hsv[:, :, 1]]
+    u8 = cv2.cvtColor(hsv, cv2.COLOR_HSV2BGR)
 
     # 3. 自然銳化（Unsharp Mask）
     if sharpen_amount > 0:
@@ -296,37 +338,60 @@ def enhance_single_photo(
     src: Path,
     dst: Path,
     force_angle: float | None = None,
+    no_straighten: bool = False,
     wb_strength: float = 0.80,
     recover_highlights: bool = False,
     lift_shadows: bool = False,
     mild_sharpen: bool = False,
     always_polish: bool = True,
+    preloaded_bgr: np.ndarray | None = None,
+    preloaded_exif_rotated: bool | None = None,
+    precomputed_tilt: tuple[float, float] | None = None,
+    precomputed_cast: dict | None = None,
 ) -> tuple[np.ndarray | None, np.ndarray | None, dict]:
     """
     完整後製單張照片。
     回傳 (原圖BGR, 後製圖BGR, 詳細處理報告 dict)。
     """
-    orig_bgr, exif_rotated = load_photo_exif_upright(src)
+    if preloaded_bgr is not None:
+        orig_bgr = preloaded_bgr
+        exif_rotated = bool(preloaded_exif_rotated)
+    else:
+        orig_bgr, exif_rotated = load_photo_exif_upright(src)
     if orig_bgr is None:
         return None, None, {"error": "無法讀取照片"}
 
     work = orig_bgr.copy()
     applied: list[str] = []
+    straighten_skipped_reason = ""
     if exif_rotated:
         applied.append("EXIF方向自動拉正")
 
-    # 1. 歪斜偵測與無黑邊拉正
-    if force_angle is not None:
+    # 1. 歪斜偵測與安全無黑邊拉正
+    h, w = work.shape[:2]
+    if no_straighten and force_angle is None:
+        tilt_deg, tilt_conf = 0.0, 0.0
+        straighten_skipped_reason = "使用者指定 --no-straighten"
+    elif force_angle is not None:
         tilt_deg, tilt_conf = float(force_angle), 1.0
+        if abs(tilt_deg) >= 0.3:
+            work = straighten_photo(work, tilt_deg)
+            applied.append(f"手動歪斜拉正（{tilt_deg:+.1f}° 並無黑邊裁切）")
     else:
-        tilt_deg, tilt_conf = detect_tilt_angle(work)
-
-    if abs(tilt_deg) >= 1.2 or (force_angle is not None and abs(force_angle) >= 0.3):
-        work = straighten_photo(work, tilt_deg)
-        applied.append(f"歪斜拉正（{tilt_deg:+.1f}° 並無黑邊裁切）")
+        if precomputed_tilt is not None:
+            tilt_deg, tilt_conf = precomputed_tilt
+        else:
+            tilt_deg, tilt_conf = detect_tilt_angle(work)
+        if abs(tilt_deg) >= 1.2:
+            safe_ok, skip_reason = is_safe_auto_straighten(w, h, tilt_deg)
+            if safe_ok:
+                work = straighten_photo(work, tilt_deg)
+                applied.append(f"歪斜拉正（{tilt_deg:+.1f}° 並無黑邊裁切）")
+            else:
+                straighten_skipped_reason = skip_reason
 
     # 2. 過黃／過藍色偏偵測與 LAB 自然白平衡校正
-    cast_before = analyze_color_cast(work)
+    cast_before = precomputed_cast if (precomputed_cast is not None and not any("歪斜拉正" in a for a in applied)) else analyze_color_cast(work)
     b_shift = cast_before["b_shift"]
     a_shift = cast_before["a_shift"]
     if abs(b_shift) >= 7.5 or abs(a_shift) >= 6.5:
@@ -360,9 +425,11 @@ def enhance_single_photo(
         "exif_rotated": exif_rotated,
         "tilt_deg": tilt_deg,
         "tilt_conf": tilt_conf,
+        "straighten_skipped_reason": straighten_skipped_reason,
         "cast_before": cast_before,
         "cast_after": cast_after,
         "applied": applied,
+        "out_size": [int(work.shape[1]), int(work.shape[0])],
     }
     return orig_bgr, work, info
 
@@ -385,11 +452,12 @@ def save_before_after_preview(before: np.ndarray, after: np.ndarray, preview_pat
 def main() -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
-    parser = argparse.ArgumentParser(description="照片歪斜拉正＋過黃/過藍白平衡校正＋後製潤飾（Win10 & macOS）")
+    parser = argparse.ArgumentParser(description="照片歪斜安全拉正＋過黃/過藍白平衡校正＋後製潤飾（Win10 & macOS）")
     parser.add_argument("--project", help="批次後製指定專案 01_raw/ 中的照片（輸出至 02_qc/fixed/）")
     parser.add_argument("--input", help="單張照片路徑")
     parser.add_argument("--out", help="單張照片輸出路徑")
     parser.add_argument("--angle", type=float, default=None, help="手動指定旋轉角度（度，選填）")
+    parser.add_argument("--no-straighten", action="store_true", help="關閉自動歪斜旋轉（保留原始構圖比例）")
     parser.add_argument("--wb-strength", type=float, default=0.80, help="白平衡校正強度 0.0~1.0（預設 0.80）")
     parser.add_argument("--workspace", default=str(WORKSPACE_ROOT), help="工作區根目錄")
     args = parser.parse_args()
@@ -400,12 +468,20 @@ def main() -> int:
             print(f"找不到照片：{src}")
             return 1
         dst = Path(args.out).expanduser().resolve() if args.out else src.with_name(f"{src.stem}_enhanced{src.suffix}")
-        before, after, info = enhance_single_photo(src, dst, force_angle=args.angle, wb_strength=args.wb_strength)
+        before, after, info = enhance_single_photo(
+            src,
+            dst,
+            force_angle=args.angle,
+            no_straighten=args.no_straighten,
+            wb_strength=args.wb_strength,
+        )
         if after is None:
             print(f"處理失敗：{info}")
             return 1
-        print(f"後製完成：{dst}")
+        print(f"後製完成：{dst} ({info['out_size'][0]}x{info['out_size'][1]})")
         print(f"  套用項目：{'、'.join(info['applied'])}")
+        if info.get("straighten_skipped_reason"):
+            print(f"  拉正保護：{info['straighten_skipped_reason']}")
         print(f"  色偏變化：b={info['cast_before']['b_shift']:+.1f} → {info['cast_after']['b_shift']:+.1f}")
         return 0
 
@@ -431,12 +507,19 @@ def main() -> int:
     for idx, fp in enumerate(photos, 1):
         rel = fp.relative_to(raw_dir)
         dst = fixed_dir / rel
-        before, after, info = enhance_single_photo(fp, dst, force_angle=args.angle, wb_strength=args.wb_strength)
+        before, after, info = enhance_single_photo(
+            fp,
+            dst,
+            force_angle=args.angle,
+            no_straighten=args.no_straighten,
+            wb_strength=args.wb_strength,
+        )
         if before is not None and after is not None:
             save_before_after_preview(before, after, prev_dir / f"photo_enhanced_{fp.stem}.jpg", label=f"BEFORE | AFTER ({fp.name})")
+            extra = f" [拉正略過：{info['straighten_skipped_reason']}]" if info.get("straighten_skipped_reason") else ""
             print(
                 f"  [{idx}/{len(photos)}] {rel.as_posix()} → {'、'.join(info['applied'])} "
-                f"(b: {info['cast_before']['b_shift']:+.1f} -> {info['cast_after']['b_shift']:+.1f})"
+                f"(b: {info['cast_before']['b_shift']:+.1f} -> {info['cast_after']['b_shift']:+.1f}){extra}"
             )
             results.append({"raw_rel": (Path("01_raw") / rel).as_posix(), "fixed_rel": (Path("02_qc/fixed") / rel).as_posix(), **info})
 

@@ -27,9 +27,26 @@ def find_ffmpeg() -> tuple[str, str]:
     ff = shutil.which("ffmpeg")
     fp = shutil.which("ffprobe")
     if not ff:
-        cand = Path.home() / "AppData/Local/Microsoft/WinGet/Links/ffmpeg.exe"
-        if cand.exists():
-            ff = str(cand)
+        for cand in (
+            Path.home() / "AppData/Local/Microsoft/WinGet/Links/ffmpeg.exe",
+            Path("/opt/homebrew/bin/ffmpeg"),
+            Path("/usr/local/bin/ffmpeg"),
+        ):
+            if cand.exists():
+                ff = str(cand)
+                break
+    if not ff:
+        winget_pkgs = Path.home() / "AppData/Local/Microsoft/WinGet/Packages"
+        if winget_pkgs.is_dir():
+            for pkg in sorted(winget_pkgs.glob("Gyan.FFmpeg*"), reverse=True):
+                exes = sorted(pkg.rglob("ffmpeg.exe"))
+                if exes:
+                    ff = str(exes[0])
+                    break
+    if not fp and ff:
+        sib = Path(ff).with_name("ffprobe" + Path(ff).suffix)
+        if sib.exists():
+            fp = str(sib)
     if not fp:
         cand = Path.home() / "AppData/Local/Microsoft/WinGet/Links/ffprobe.exe"
         if cand.exists():

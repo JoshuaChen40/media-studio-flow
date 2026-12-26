@@ -33,9 +33,19 @@ def find_ffprobe() -> str:
     fp = shutil.which("ffprobe")
     if fp:
         return fp
-    candidate = Path.home() / "AppData/Local/Microsoft/WinGet/Links/ffprobe.exe"
-    if candidate.exists():
-        return str(candidate)
+    for cand in (
+        Path.home() / "AppData/Local/Microsoft/WinGet/Links/ffprobe.exe",
+        Path("/opt/homebrew/bin/ffprobe"),
+        Path("/usr/local/bin/ffprobe"),
+    ):
+        if cand.exists():
+            return str(cand)
+    winget_pkgs = Path.home() / "AppData/Local/Microsoft/WinGet/Packages"
+    if winget_pkgs.is_dir():
+        for pkg in sorted(winget_pkgs.glob("Gyan.FFmpeg*"), reverse=True):
+            exes = sorted(pkg.rglob("ffprobe.exe"))
+            if exes:
+                return str(exes[0])
     return "ffprobe"
 
 

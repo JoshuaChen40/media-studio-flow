@@ -32,9 +32,19 @@ def find_ffmpeg() -> str:
     ff = shutil.which("ffmpeg")
     if ff:
         return ff
-    cand = Path.home() / "AppData/Local/Microsoft/WinGet/Links/ffmpeg.exe"
-    if cand.exists():
-        return str(cand)
+    for cand in (
+        Path.home() / "AppData/Local/Microsoft/WinGet/Links/ffmpeg.exe",
+        Path("/opt/homebrew/bin/ffmpeg"),
+        Path("/usr/local/bin/ffmpeg"),
+    ):
+        if cand.exists():
+            return str(cand)
+    winget_pkgs = Path.home() / "AppData/Local/Microsoft/WinGet/Packages"
+    if winget_pkgs.is_dir():
+        for pkg in sorted(winget_pkgs.glob("Gyan.FFmpeg*"), reverse=True):
+            exes = sorted(pkg.rglob("ffmpeg.exe"))
+            if exes:
+                return str(exes[0])
     raise RuntimeError("找不到 ffmpeg，請先執行 setup_win.cmd（Win10）或 setup_mac.sh（macOS）。")
 
 
